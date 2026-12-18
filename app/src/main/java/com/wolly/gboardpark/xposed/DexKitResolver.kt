@@ -71,7 +71,11 @@ data class ResolvedMethods(
     val applyStylesMethod: Method,
     val softKeyInitMethod: Method,
     val performHapticEffectMethod: Method,
+    val playPressEffectMethod: Method,
+    val performExplicitHapticMethod: Method,
     val vibrateDurationMethod: Method,
+    val dispatchSoftKeyEventMethod: Method?,
+    val keyDataCodeField: Field?,
     val settings: SettingsMethods?,
 )
 
@@ -87,7 +91,7 @@ object DexKitResolver {
         } catch (_: Throwable) {
             null
         }
-        val cacheKey = "${pkgInfo?.longVersionCode ?: 0}_${pkgInfo?.lastUpdateTime ?: 0}_v8"
+        val cacheKey = "${pkgInfo?.longVersionCode ?: 0}_${pkgInfo?.lastUpdateTime ?: 0}_v10"
 
         if (prefs.getString(KEY_VERSION, null) == cacheKey) {
             tryFromCache(prefs, classLoader)?.let {
@@ -273,7 +277,7 @@ object DexKitResolver {
                 }
             }.single()
 
-            // 6. PressEffectPlayerImpl (pxo.d & pxo.f)
+            // 6. PressEffectPlayerImpl (pxo.d, pxo.e, pxo.f, pxo.g)
             val pressEffectData = bridge.findClass {
                 matcher {
                     usingStrings(
@@ -289,12 +293,73 @@ object DexKitResolver {
                     returnType("void")
                 }
             }.single()
+            val playPressEffectData = pressEffectData.findMethod {
+                matcher {
+                    usingStrings("PressEffectPlayerImpl.playSound")
+                    paramTypes("android.view.View", "int")
+                    returnType("void")
+                }
+            }.single()
+            val performExplicitHapticData = pressEffectData.findMethod {
+                matcher {
+                    paramTypes("android.view.View", "int")
+                    returnType("void")
+                    addInvoke { declaredClass = "android.view.View"; name = "performHapticFeedback" }
+                }
+            }.single { it.name != performHapticEffectData.name && it.name != playPressEffectData.name }
             val vibrateDurationData = pressEffectData.findMethod {
                 matcher {
                     paramTypes("int")
                     returnType("void")
                 }
             }.single { !it.isConstructor }
+
+            // 7. Key dispatch hook for hold-Backspace repeat haptics (qmd.f & qey.c)
+            var dispatchSoftKeyClsName: String? = null
+            var dispatchSoftKeyName: String? = null
+            var dispatchSoftKeyParams: List<String>? = null
+            var keyDataClsName: String? = null
+            var dispatchSoftKeyMethod: Method? = null
+            var keyDataCodeField: Field? = null
+            try {
+                val basicMotionDispatchData = bridge.findMethod {
+                    matcher {
+                        declaredClass = "com.google.android.libraries.inputmethod.motioneventhandler.BasicMotionEventHandler"
+                        paramCount(11)
+                        returnType("void")
+                    }
+                }.single { it.paramTypeNames[3] == "com.google.android.libraries.inputmethod.metadata.SoftKeyDef" }
+
+                val dispatchSoftKeyData = bridge.findMethod {
+                    matcher {
+                        paramTypes(*basicMotionDispatchData.paramTypeNames.toTypedArray())
+                        returnType("void")
+                        modifiers(Modifier.PUBLIC)
+                    }
+                }.toList().single { m ->
+                    !Modifier.isAbstract(m.modifiers) &&
+                        !m.declaredClassName.startsWith("com.google.android.libraries.inputmethod.motioneventhandler.")
+                }
+
+                val paramTypes = dispatchSoftKeyData.paramTypeNames
+                val cls = classLoader.loadClass(dispatchSoftKeyData.declaredClassName)
+                val paramClasses = paramTypes.map { loadType(classLoader, it) }.toTypedArray()
+                val method = cls.getDeclaredMethod(dispatchSoftKeyData.name, *paramClasses).apply {
+                    isAccessible = true
+                }
+                val kdClsName = basicMotionDispatchData.paramTypeNames[2]
+                val kdCls = classLoader.loadClass(kdClsName)
+                val codeField = resolveKeyDataCodeField(kdCls)
+
+                dispatchSoftKeyClsName = dispatchSoftKeyData.declaredClassName
+                dispatchSoftKeyName = dispatchSoftKeyData.name
+                dispatchSoftKeyParams = paramTypes
+                keyDataClsName = kdClsName
+                dispatchSoftKeyMethod = method
+                keyDataCodeField = codeField
+            } catch (t: Throwable) {
+                Log.w(TAG, "Optional key-dispatch repeat resolution failed: ${t.message}")
+            }
 
             val themeSpecCls = classLoader.loadClass(themeSpecData.name)
             val imsBaseCls = classLoader.loadClass(imsBaseData.name)
@@ -361,10 +426,22 @@ object DexKitResolver {
                     android.view.View::class.java,
                     Int::class.javaPrimitiveType,
                 ).apply { isAccessible = true },
+                playPressEffectMethod = pressEffectCls.getDeclaredMethod(
+                    playPressEffectData.name,
+                    android.view.View::class.java,
+                    Int::class.javaPrimitiveType,
+                ).apply { isAccessible = true },
+                performExplicitHapticMethod = pressEffectCls.getDeclaredMethod(
+                    performExplicitHapticData.name,
+                    android.view.View::class.java,
+                    Int::class.javaPrimitiveType,
+                ).apply { isAccessible = true },
                 vibrateDurationMethod = pressEffectCls.getDeclaredMethod(
                     vibrateDurationData.name,
                     Int::class.javaPrimitiveType,
                 ).apply { isAccessible = true },
+                dispatchSoftKeyEventMethod = dispatchSoftKeyMethod,
+                keyDataCodeField = keyDataCodeField,
                 settings = settingsMethods,
             )
 
@@ -393,7 +470,13 @@ object DexKitResolver {
                 softKeyInitName = softKeyInitData.name,
                 pressEffectClsName = pressEffectData.name,
                 performHapticName = performHapticEffectData.name,
+                playPressEffectName = playPressEffectData.name,
+                performExplicitHapticName = performExplicitHapticData.name,
                 vibrateDurationName = vibrateDurationData.name,
+                dispatchSoftKeyClsName = dispatchSoftKeyClsName,
+                dispatchSoftKeyName = dispatchSoftKeyName,
+                dispatchSoftKeyParams = dispatchSoftKeyParams,
+                keyDataClsName = keyDataClsName,
                 settingsNames = settingsNames,
             )
 
@@ -404,6 +487,28 @@ object DexKitResolver {
             result
         }
         return resolved
+    }
+
+    private fun loadType(cl: ClassLoader, typeName: String): Class<*> = when (typeName) {
+        "boolean" -> Boolean::class.javaPrimitiveType!!
+        "byte" -> Byte::class.javaPrimitiveType!!
+        "short" -> Short::class.javaPrimitiveType!!
+        "char" -> Char::class.javaPrimitiveType!!
+        "int" -> Int::class.javaPrimitiveType!!
+        "long" -> Long::class.javaPrimitiveType!!
+        "float" -> Float::class.javaPrimitiveType!!
+        "double" -> Double::class.javaPrimitiveType!!
+        "void" -> Void.TYPE
+        else -> cl.loadClass(typeName)
+    }
+
+    private fun resolveKeyDataCodeField(keyDataCls: Class<*>): Field {
+        return keyDataCls.declaredFields.single { f ->
+            !Modifier.isStatic(f.modifiers) &&
+                Modifier.isPublic(f.modifiers) &&
+                Modifier.isFinal(f.modifiers) &&
+                f.type == Int::class.javaPrimitiveType
+        }.apply { isAccessible = true }
     }
 
     private fun ensureDexKitLoaded(modNativeLibDir: String?): Boolean {
@@ -826,7 +931,13 @@ object DexKitResolver {
         softKeyInitName: String,
         pressEffectClsName: String,
         performHapticName: String,
+        playPressEffectName: String,
+        performExplicitHapticName: String,
         vibrateDurationName: String,
+        dispatchSoftKeyClsName: String?,
+        dispatchSoftKeyName: String?,
+        dispatchSoftKeyParams: List<String>?,
+        keyDataClsName: String?,
         settingsNames: SettingsMethodNames?,
     ) {
         val editor = prefs.edit()
@@ -853,7 +964,13 @@ object DexKitResolver {
             .putString("softKeyInit", softKeyInitName)
             .putString("pressEffectCls", pressEffectClsName)
             .putString("performHaptic", performHapticName)
+            .putString("playPressEffect", playPressEffectName)
+            .putString("performExplicitHaptic", performExplicitHapticName)
             .putString("vibrateDuration", vibrateDurationName)
+            .putString("dispatchSoftKeyCls", dispatchSoftKeyClsName)
+            .putString("dispatchSoftKeyName", dispatchSoftKeyName)
+            .putString("dispatchSoftKeyParams", dispatchSoftKeyParams?.joinToString(","))
+            .putString("keyDataCls", keyDataClsName)
 
         if (settingsNames != null) {
             editor
@@ -921,6 +1038,27 @@ object DexKitResolver {
                 null
             }
 
+            val dispatchClsName = prefs.getString("dispatchSoftKeyCls", null)
+            val dispatchMethodName = prefs.getString("dispatchSoftKeyName", null)
+            val dispatchParamsStr = prefs.getString("dispatchSoftKeyParams", null)
+            val keyDataClsName = prefs.getString("keyDataCls", null)
+            val (dispatchMethod, keyCodeField) = if (
+                !dispatchClsName.isNullOrEmpty() &&
+                !dispatchMethodName.isNullOrEmpty() &&
+                !dispatchParamsStr.isNullOrEmpty() &&
+                !keyDataClsName.isNullOrEmpty()
+            ) {
+                val dCls = cl.loadClass(dispatchClsName)
+                val dParamClasses = dispatchParamsStr.split(",").map { loadType(cl, it) }.toTypedArray()
+                val dMethod = dCls.getDeclaredMethod(dispatchMethodName, *dParamClasses).apply {
+                    isAccessible = true
+                }
+                val kdField = resolveKeyDataCodeField(cl.loadClass(keyDataClsName))
+                dMethod to kdField
+            } else {
+                null to null
+            }
+
             ResolvedMethods(
                 themeSpecClass = themeSpecCls,
                 resolveThemeMethod = themeSpecCls.getDeclaredMethod(
@@ -970,10 +1108,22 @@ object DexKitResolver {
                     android.view.View::class.java,
                     Int::class.javaPrimitiveType,
                 ).apply { isAccessible = true },
+                playPressEffectMethod = pressEffectCls.getDeclaredMethod(
+                    req("playPressEffect"),
+                    android.view.View::class.java,
+                    Int::class.javaPrimitiveType,
+                ).apply { isAccessible = true },
+                performExplicitHapticMethod = pressEffectCls.getDeclaredMethod(
+                    req("performExplicitHaptic"),
+                    android.view.View::class.java,
+                    Int::class.javaPrimitiveType,
+                ).apply { isAccessible = true },
                 vibrateDurationMethod = pressEffectCls.getDeclaredMethod(
                     req("vibrateDuration"),
                     Int::class.javaPrimitiveType,
                 ).apply { isAccessible = true },
+                dispatchSoftKeyEventMethod = dispatchMethod,
+                keyDataCodeField = keyCodeField,
                 settings = settingsMethods,
             )
         } catch (_: Throwable) {

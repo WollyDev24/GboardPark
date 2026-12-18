@@ -17,6 +17,7 @@ object ThemeRepository {
     const val PREF_ENABLED = "enabled"
     const val PREF_SHAPED_KEYCAPS = "shaped_keycaps"
     const val PREF_SAMSUNG_HAPTICS = "samsung_haptics"
+    const val PREF_PER_KEY_HAPTICS = "per_key_haptics"
     const val PREF_AUTO_THEME = "auto_theme"
     const val PREF_MANUAL_DARK = "manual_dark"
     const val PREF_UPDATED_AT = "updated_at"
@@ -69,6 +70,8 @@ object ThemeRepository {
 
     fun isSamsungHapticsEnabled(): Boolean = readPref(PREF_SAMSUNG_HAPTICS, true)
 
+    fun isPerKeyHapticsEnabled(): Boolean = readPref(PREF_PER_KEY_HAPTICS, true)
+
     fun isAutoColorThemeEnabled(): Boolean = readPref(PREF_AUTO_THEME, true)
 
     fun isManualDarkMode(): Boolean = readPref(PREF_MANUAL_DARK, true)
@@ -83,12 +86,14 @@ object ThemeRepository {
         val curEnabled = if (key == PREF_ENABLED) value else isThemingEnabled()
         val curShaped = if (key == PREF_SHAPED_KEYCAPS) value else isShapedKeycapsEnabled()
         val curHaptics = if (key == PREF_SAMSUNG_HAPTICS) value else isSamsungHapticsEnabled()
+        val curPerKeyHaptics = if (key == PREF_PER_KEY_HAPTICS) value else isPerKeyHapticsEnabled()
         val curAutoTheme = if (key == PREF_AUTO_THEME) value else isAutoColorThemeEnabled()
         val curManualDark = if (key == PREF_MANUAL_DARK) value else isManualDarkMode()
         localPrefs.edit()
             .putBoolean(PREF_ENABLED, curEnabled)
             .putBoolean(PREF_SHAPED_KEYCAPS, curShaped)
             .putBoolean(PREF_SAMSUNG_HAPTICS, curHaptics)
+            .putBoolean(PREF_PER_KEY_HAPTICS, curPerKeyHaptics)
             .putBoolean(PREF_AUTO_THEME, curAutoTheme)
             .putBoolean(PREF_MANUAL_DARK, curManualDark)
             .putLong(PREF_UPDATED_AT, System.currentTimeMillis())

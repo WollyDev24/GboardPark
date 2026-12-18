@@ -22,6 +22,7 @@ object GboardSettingsHook {
     private const val KEY_AUTO_THEME = "gboardpark_auto_theme"
     private const val KEY_MANUAL_DARK = "gboardpark_manual_dark"
     private const val KEY_HAPTICS = "gboardpark_samsung_haptics"
+    private const val KEY_PER_KEY_HAPTICS = "gboardpark_per_key_haptics"
     private const val KEY_RELOAD = "gboardpark_reload_now"
     private const val KEY_THEME_PARK = "gboardpark_open_themepark"
     private const val KEY_COMPANION = "gboardpark_open_companion"
@@ -286,6 +287,19 @@ object GboardSettingsHook {
         }
         s.addPreferenceMethod.invoke(hapticsCategory, hapticsSwitch)
 
+        val perKeyHapticsSwitch = createSwitch(
+            ctx = ctx,
+            s = s,
+            key = KEY_PER_KEY_HAPTICS,
+            title = "Per-key haptic differentiation",
+            summary = "Distinct Samsung feedback for Space, Delete, Enter, modifiers, and gestures",
+            checked = ThemeRepository.isPerKeyHapticsEnabled(),
+        ) { newVal ->
+            ThemeRepository.setLocalPref(ctx, ThemeRepository.PREF_PER_KEY_HAPTICS, newVal)
+            true
+        }
+        s.addPreferenceMethod.invoke(hapticsCategory, perKeyHapticsSwitch)
+
         // 3. Theme status & shortcuts category
         val statusCategory = createCategory(ctx, s, "gboardpark_cat_status", "Theme status")
         s.addPreferenceMethod.invoke(screen, statusCategory)
@@ -338,6 +352,7 @@ object GboardSettingsHook {
         s.setPreferenceScreenMethod.invoke(fragment, screen)
         s.setDependencyMethod.invoke(shapedSwitch, KEY_ENABLED)
         s.setDependencyMethod.invoke(autoThemeSwitch, KEY_ENABLED)
+        s.setDependencyMethod.invoke(perKeyHapticsSwitch, KEY_HAPTICS)
         s.setEnabledMethod.invoke(
             manualDarkSwitch,
             ThemeRepository.isThemingEnabled() && !ThemeRepository.isAutoColorThemeEnabled(),
@@ -376,6 +391,9 @@ object GboardSettingsHook {
         }
         s.findPreferenceMethod.invoke(screen, KEY_HAPTICS)?.let {
             s.setCheckedMethod.invoke(it, ThemeRepository.isSamsungHapticsEnabled())
+        }
+        s.findPreferenceMethod.invoke(screen, KEY_PER_KEY_HAPTICS)?.let {
+            s.setCheckedMethod.invoke(it, ThemeRepository.isPerKeyHapticsEnabled())
         }
         s.findPreferenceMethod.invoke(screen, KEY_RELOAD)?.let {
             s.setSummaryMethod.invoke(it, buildDetailedStatus(ctx))

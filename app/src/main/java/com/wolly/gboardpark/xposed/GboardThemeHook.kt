@@ -43,6 +43,8 @@ object GboardThemeHook {
     @Volatile
     private var installedMethods: ResolvedMethods? = null
 
+    fun currentIms(): InputMethodService? = activeImsRef.get()
+
     @Volatile
     private var cachedOnStartInputViewMethod: Method? = null
 

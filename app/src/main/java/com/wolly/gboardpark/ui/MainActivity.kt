@@ -56,6 +56,7 @@ class MainActivity : Activity(), XposedServiceHelper.OnServiceListener {
     private lateinit var switchAutoTheme: Switch
     private lateinit var switchManualDark: Switch
     private lateinit var switchHaptics: Switch
+    private lateinit var switchPerKeyHaptics: Switch
     private lateinit var syncButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -117,6 +118,11 @@ class MainActivity : Activity(), XposedServiceHelper.OnServiceListener {
         switchHaptics = Switch(this).apply {
             text = "Enable Samsung One UI Haptics"
             isChecked = true
+            setPadding(0, px(8), 0, px(8))
+        }
+        switchPerKeyHaptics = Switch(this).apply {
+            text = "Per-Key Haptic Differentiation"
+            isChecked = true
             setPadding(0, px(8), 0, px(16))
         }
         root.addView(switchEnabled)
@@ -124,10 +130,12 @@ class MainActivity : Activity(), XposedServiceHelper.OnServiceListener {
         root.addView(switchAutoTheme)
         root.addView(switchManualDark)
         root.addView(switchHaptics)
+        root.addView(switchPerKeyHaptics)
 
         val onPrefChange = { _: View, _: Boolean ->
             if (!suppressPrefCallbacks) {
                 switchManualDark.isEnabled = switchEnabled.isChecked && !switchAutoTheme.isChecked
+                switchPerKeyHaptics.isEnabled = switchHaptics.isChecked
                 savePreferences()
             }
         }
@@ -136,6 +144,7 @@ class MainActivity : Activity(), XposedServiceHelper.OnServiceListener {
         switchAutoTheme.setOnCheckedChangeListener { v, b -> onPrefChange(v, b) }
         switchManualDark.setOnCheckedChangeListener { v, b -> onPrefChange(v, b) }
         switchHaptics.setOnCheckedChangeListener { v, b -> onPrefChange(v, b) }
+        switchPerKeyHaptics.setOnCheckedChangeListener { v, b -> onPrefChange(v, b) }
 
         syncButton = Button(this).apply {
             text = "Sync & Reload Gboard Now"
@@ -227,6 +236,8 @@ class MainActivity : Activity(), XposedServiceHelper.OnServiceListener {
                 switchManualDark.isChecked = prefs.getBoolean(ThemeRepository.PREF_MANUAL_DARK, true)
                 switchManualDark.isEnabled = switchEnabled.isChecked && !switchAutoTheme.isChecked
                 switchHaptics.isChecked = prefs.getBoolean(ThemeRepository.PREF_SAMSUNG_HAPTICS, true)
+                switchPerKeyHaptics.isChecked = prefs.getBoolean(ThemeRepository.PREF_PER_KEY_HAPTICS, true)
+                switchPerKeyHaptics.isEnabled = switchHaptics.isChecked
             } finally {
                 suppressPrefCallbacks = false
             }
@@ -244,6 +255,7 @@ class MainActivity : Activity(), XposedServiceHelper.OnServiceListener {
                 .putBoolean(ThemeRepository.PREF_AUTO_THEME, switchAutoTheme.isChecked)
                 .putBoolean(ThemeRepository.PREF_MANUAL_DARK, switchManualDark.isChecked)
                 .putBoolean(ThemeRepository.PREF_SAMSUNG_HAPTICS, switchHaptics.isChecked)
+                .putBoolean(ThemeRepository.PREF_PER_KEY_HAPTICS, switchPerKeyHaptics.isChecked)
                 .putLong(ThemeRepository.PREF_UPDATED_AT, System.currentTimeMillis())
                 .commit()
             notifyGboardReload(force = false)
